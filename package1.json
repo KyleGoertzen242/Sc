@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>My Shop</title>
+  <style>
+    :root { color-scheme: light; --ink:#172033; --muted:#687386; --line:#e5e9f0; --brand:#2457d6; --bg:#f6f8fc; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; color:var(--ink); background:var(--bg); }
+    header { background:#fff; border-bottom:1px solid var(--line); padding:20px max(20px,calc((100% - 1100px)/2)); display:flex; align-items:center; justify-content:space-between; gap:16px; }
+    header h1 { margin:0; font-size:1.35rem; }
+    .cart-count { background:#edf2ff; color:var(--brand); border-radius:999px; padding:7px 12px; font-weight:700; }
+    main { max-width:1100px; margin:28px auto; padding:0 20px 50px; display:grid; grid-template-columns:minmax(0,1fr) 340px; gap:24px; align-items:start; }
+    h2 { margin:0 0 16px; font-size:1.2rem; }
+    .products { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:16px; }
+    .card,.cart-panel { background:#fff; border:1px solid var(--line); border-radius:16px; overflow:hidden; }
+    .card img { display:block; width:100%; height:165px; object-fit:cover; background:#eef1f6; }
+    .card-body { padding:15px; }
+    .card h3 { margin:0 0 6px; font-size:1.05rem; }
+    .description { color:var(--muted); font-size:.9rem; min-height:38px; margin:0 0 12px; }
+    .price-row { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:13px; }
+    .price { font-size:1.1rem; font-weight:750; }
+    .stock { font-size:.82rem; color:var(--muted); }
+    button { border:0; border-radius:9px; padding:10px 13px; font:inherit; font-weight:650; cursor:pointer; }
+    button:disabled { opacity:.45; cursor:not-allowed; }
+    .primary { width:100%; background:var(--brand); color:white; }
+    .secondary { background:#edf1f7; color:var(--ink); padding:6px 10px; }
+    .cart-panel { padding:18px; position:sticky; top:16px; }
+    .empty { color:var(--muted); padding:15px 0; }
+    .cart-item { display:grid; grid-template-columns:1fr auto; gap:8px; padding:12px 0; border-bottom:1px solid var(--line); }
+    .cart-item strong { display:block; font-size:.92rem; }
+    .cart-item small { color:var(--muted); }
+    .qty { display:flex; align-items:center; gap:7px; }
+    .qty button { padding:3px 9px; }
+    .totals { display:flex; justify-content:space-between; font-weight:750; padding:16px 0; }
+    #paypal-button-container { margin-top:14px; }
+    #message { margin-top:12px; font-size:.9rem; line-height:1.4; }
+    #message.error { color:#b42318; } #message.success { color:#087443; }
+    .notice { max-width:1100px; margin:18px auto 0; padding:12px 20px 0; color:var(--muted); font-size:.88rem; }
+    @media (max-width:800px) { main { grid-template-columns:1fr; } .cart-panel { position:static; } }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>My Shop</h1>
+    <div class="cart-count" aria-live="polite">Cart: <span id="cart-count">0</span></div>
+  </header>
+
+  <main>
+    <section>
+      <h2>Products</h2>
+      <div class="products" id="products"></div>
+    </section>
+
+    <aside class="cart-panel">
+      <h2>Your cart</h2>
+      <div id="cart-items" class="empty">Your cart is empty.</div>
+      <div class="totals"><span>Total</span><span id="cart-total">$0.00 CAD</span></div>
+      <div id="paypal-button-container"></div>
+      <div id="message" role="status" aria-live="polite"></div>
+    </aside>
+  </main>
+
+  <script>
+    const PRODUCTS = [
+      {
+        "id": "001",
+        "name": "Chansey",
+        "description": "Pokémon",
+        "price": 250.00,
+        "stock": 1,
+        "image": "20261030_101846.jpg"
+      }
+    ];
+
+    // Replace with the PayPal REST app's CLIENT ID (not its secret).
+    const PAYPAL_CLIENT_ID = "BAAHKYkrdppXotQZzQ3CQcbLNG2cQRzlhzgtTy9lsJ0nt1ervlNjIWwp3ro6ZiMU4Knz3J-vYCYU1BCUoA";
+    const CURRENCY = "CAD";
+
+    // These endpoints must be implemented by your backend.
+    const CREATE_ORDER_URL = "/api/create-paypal-order";
+    const CAPTURE_ORDER_URL = "/api/capture-paypal-order";
+
+    const products = PRODUCTS.map(p => ({ ...p }));
+    const cart = new Map();
+    const money = amount => new Intl.NumberFormat("en-CA", {
+      style: "currency", currency: CURRENCY
+    }).format(amount);
+
+    const productRoot = document.getElementById("products");
+    const cartRoot = document.getElementById("cart-items");
+    const totalRoot = document.getElementById("cart-total");
+    const countRoot = document.getElementById("cart-count");
+    const messageRoot = document.getElementById("message");
+
+    function say(message, type = "") {
+      messageRoot.textContent = message;
+      messageRoot.className = type;
+    }
+
+    function getProduct(id) {
+      return products.find(p => p.id === id);
+    }
+
+    function cartQuantity(id) {
+      return cart.get(id) || 0;
+    }
+
+    function renderProducts() {
+      productRoot.innerHTML = "";
+      products.forEach(product => {
+        const card = document.createElement("article");
+        card.className = "card";
+
+        const img = document.createElement("img");
+        img.src = product.image || "";
+        img.alt = product.name;
+        img.onerror = () => { img.style.display = "none"; };
+
+        const body = document.createElement("div");
+        body.className = "card-body";
+
+        const name = document.createElement("h3");
+        name.textContent = product.name;
+        const description = document.createElement("p");
+        description.className = "description";
+        description.textContent = product.description || "";
+        const priceRow = document.createElement("div");
+        priceRow.className = "price-row";
+        const price = document.createElement("span");
+        price.className = "price";
+        price.textContent = money(product.price);
+        const stock = document.createElement("span");
+        stock.className = "stock";
+        stock.textContent = `${product.stock} in stock`;
+        priceRow.append(price, stock);
+
+        const add = document.createElement("button");
+        add.className = "primary";
+        add.textContent = product.stock > cartQuantity(product.id) ? "Add to cart" : "Out of stock";
+        add.disabled = product.stock <= cartQuantity(product.id);
+        add.addEventListener("click", () => {
+          if (cartQuantity(product.id) < product.stock) {
+            cart.set(product.id, cartQuantity(product.id) + 1);
+            say("");
+            render();
+          }
+        });
+
+        body.append(name, description, priceRow, add);
+        card.append(img, body);
+        productRoot.append(card);
+      });
+    }
+
+    function changeQuantity(id, delta) {
+      const product = getProduct(id);
+      const next = cartQuantity(id) + delta;
+      if (next <= 0) cart.delete(id);
+      else if (next <= product.stock) cart.set(id, next);
+      render();
+    }
+
+    function renderCart() {
+      cartRoot.innerHTML = "";
+      if (cart.size === 0) {
+        cartRoot.className = "empty";
+        cartRoot.textContent = "Your cart is empty.";
+      } else {
+        cartRoot.className = "";
+        for (const [id, quantity] of cart) {
+          const product = getProduct(id);
+          const item = document.createElement("div");
+          item.className = "cart-item";
+          const info = document.createElement("div");
+          const title = document.createElement("strong");
+          title.textContent = product.name;
+          const detail = document.createElement("small");
+          detail.textContent = `${money(product.price)} each`;
+          info.append(title, detail);
+
+          const controls = document.createElement("div");
+          controls.className = "qty";
+          const minus = document.createElement("button");
+          minus.className = "secondary";
+          minus.textContent = "−";
+          minus.setAttribute("aria-label", `Remove one ${product.name}`);
+          minus.addEventListener("click", () => changeQuantity(id, -1));
+          const qty = document.createElement("span");
+          qty.textContent = quantity;
+          const plus = document.createElement("button");
+          plus.className = "secondary";
+          plus.textContent = "+";
+          plus.setAttribute("aria-label", `Add one ${product.name}`);
+          plus.disabled = quantity >= product.stock;
+          plus.addEventListener("click", () => changeQuantity(id, 1));
+          controls.append(minus, qty, plus);
+          item.append(info, controls);
+          cartRoot.append(item);
+        }
+      }
+      const quantityTotal = [...cart.values()].reduce((sum, n) => sum + n, 0);
+      const total = [...cart].reduce((sum, [id, qty]) => sum + getProduct(id).price * qty, 0);
+      countRoot.textContent = quantityTotal;
+      totalRoot.textContent = money(total);
+    }
+
+    function render() {
+      renderProducts();
+      renderCart();
+    }
+
+    function cartPayload() {
+      return [...cart].map(([id, quantity]) => ({ id, quantity }));
+    }
+
+    async function postJSON(url, body) {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify(body)
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.message || `Request failed (${response.status})`);
+      return data;
+    }
+
+    function applyInventory(inventory) {
+      // Expected: [{ "id": "001", "stock": 8 }, ...]
+      if (!Array.isArray(inventory)) return;
+      inventory.forEach(item => {
+        const product = getProduct(String(item.id));
+        if (product && Number.isInteger(item.stock) && item.stock >= 0) {
+          product.stock = item.stock;
+        }
+      });
+    }
+
+    render();
+
+    if (PAYPAL_CLIENT_ID && PAYPAL_CLIENT_ID !== "YOUR_PAYPAL_CLIENT_ID") {
+      const sdk = document.createElement("script");
+      sdk.src = `https://www.paypal.com/sdk/js?client-id=${encodeURIComponent(PAYPAL_CLIENT_ID)}&currency=${CURRENCY}&intent=capture`;
+      sdk.onload = () => {
+        paypal.Buttons({
+          createOrder: async () => {
+            if (cart.size === 0) throw new Error("Your cart is empty.");
+            say("Preparing your PayPal checkout…");
+            // Backend calculates the amount from its own product database.
+            const result = await postJSON(CREATE_ORDER_URL, { items: cartPayload() });
+            if (!result.id) throw new Error("The server did not return a PayPal order ID.");
+            return result.id;
+          },
+          onApprove: async data => {
+            try {
+              say("Confirming payment…");
+              const result = await postJSON(CAPTURE_ORDER_URL, { orderID: data.orderID });
+              if (result.status !== "COMPLETED") throw new Error("PayPal has not confirmed this payment.");
+              applyInventory(result.inventory);
+              cart.clear();
+              render();
+              say("Payment successful. Your order is confirmed.", "success");
+            } catch (error) {
+              say(error.message || "We couldn't confirm your payment. Please contact the shop.", "error");
+            }
+          },
+          onCancel: () => say("Checkout was cancelled."),
+          onError: error => say(error.message || "PayPal checkout encountered an error.", "error")
+        }).render("#paypal-button-container");
+      };
+      sdk.onerror = () => say("PayPal could not be loaded. Please refresh and try again.", "error");
+      document.head.appendChild(sdk);
+    } else {
+      say("PayPal is not configured yet. Add your PayPal client ID and connect the server endpoints.");
+    }
+  </script>
+</body>
+</html>
